@@ -83,3 +83,7 @@ requirements.txt
 - **Self-selection:** users decide whether to take the tutorial, and the decision depends on latent engagement
   (for PSM and the naive comparison). The data only contain a noisy engagement proxy, so PSM leaves some bias:
   this is hidden confounding that matching can't fix.
+
+## License
+
+[MIT](LICENSE)
