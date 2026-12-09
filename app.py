@@ -120,12 +120,12 @@ with st.sidebar:
     st.radio("Language / Язык", list(LANGS), format_func=LANGS.get, key="lang", horizontal=True)
     st.query_params["lang"] = st.session_state["lang"]
     st.markdown(tr("### Параметры симуляции", "### Simulation settings"))
-    seed = st.number_input(tr("Seed генератора", "Generator seed"), 0, 10_000, 42, 1,
+    seed = st.number_input(tr("Seed генератора", "Generator seed"), 0, 10_000, 42, 1, key="seed",
                            help=tr("Сменить seed = прогнать всю историю на новой выборке. Истина остаётся той же.",
                                    "Change the seed to rerun the whole story on a new sample. The truth stays the same."))
     st.markdown(f"**{tr('Истинный эффект на Retention D7', 'True effect on Retention D7')}:** {pp(dg.TRUE_ATE)} {PP}")
     st.caption(tr("По сегментам: ", "By segment: ")
-               + ", ".join(f"{lbl(s)} {p} {pp(t)}" for (s, p), t in dg.TAU.items()))
+               + ", ".join(f"{lbl(s)} {p} {pp(t)}" for (s, p), t in dg.TRUE_TAU.items()))
     st.caption(tr(f"{num(dg.N_USERS)} пользователей, {dg.N_DAYS} дней набора, сплит 50/50.",
                   f"{num(dg.N_USERS)} users, {dg.N_DAYS} days of enrollment, 50/50 split."))
     st.divider()
@@ -162,11 +162,12 @@ with tabs[0]:
     daily = len(exp_df) / dg.N_DAYS
     c_in, c_out = st.columns([1, 2], gap="large")
     with c_in:
-        base = st.slider(tr("Базовый Retention D7, %", "Baseline Retention D7, %"), 5.0, 60.0, 25.0, 0.5) / 100
-        mde = st.slider(f"MDE, {PP}", 0.5, 5.0, 2.0, 0.1) / 100
-        alpha = st.select_slider(tr("α (уровень значимости)", "α (significance level)"), [0.01, 0.025, 0.05, 0.1], 0.05)
-        power = st.select_slider(tr("Мощность", "Power"), [0.7, 0.8, 0.85, 0.9, 0.95], 0.8)
-        use_cuped = st.toggle(tr("Учесть CUPED", "Apply CUPED"), value=False,
+        base = st.slider(tr("Базовый Retention D7, %", "Baseline Retention D7, %"), 5.0, 60.0, 25.0, 0.5, key="base") / 100
+        mde = st.slider(f"MDE, {PP}", 0.5, 5.0, 2.0, 0.1, key="mde") / 100
+        alpha = st.select_slider(tr("α (уровень значимости)", "α (significance level)"), [0.01, 0.025, 0.05, 0.1], 0.05,
+                                 key="alpha")
+        power = st.select_slider(tr("Мощность", "Power"), [0.7, 0.8, 0.85, 0.9, 0.95], 0.8, key="power")
+        use_cuped = st.toggle(tr("Учесть CUPED", "Apply CUPED"), value=False, key="use_cuped",
                               help=tr(f"Снижение дисперсии на {CU['var_reduction']:.0%}, как в нашем тесте",
                                       f"Variance reduction of {CU['var_reduction']:.0%}, as in our test"))
     vr = CU["var_reduction"] if use_cuped else 0.0
@@ -210,7 +211,7 @@ with tabs[0]:
     c1, c2 = st.columns(2, gap="large")
     with c1:
         bug = st.toggle(tr("Симулировать баг логирования (теряем 3% теста)",
-                           "Simulate a logging bug (lose 3% of the test group)"), value=False)
+                           "Simulate a logging bug (lose 3% of the test group)"), value=False, key="log_bug")
         e = exp_df
         if bug:
             rng = np.random.default_rng(1)
