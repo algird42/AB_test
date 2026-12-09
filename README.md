@@ -48,6 +48,13 @@ streamlit run app.py
 Then open http://localhost:8501. You can change the generator seed in the sidebar:
 the whole story is recomputed on a new sample while the true effects stay the same.
 
+Tests (ground truth vs. the generator, and "change the seed, switch the language, the numbers stay"):
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
 ## Deploying to Streamlit Community Cloud
 
 The app needs no secrets, data files or external services: all data are generated at startup
@@ -70,6 +77,7 @@ analysis.py      # statistics: power, SRM, CUPED, peeking, BH, CATE, uplift, DiD
 data_gen.py      # synthetic data generator with known effects
 i18n.py          # English / Russian strings and label translation
 requirements.txt
+tests/          # pytest: ground truth vs. generator, language switch keeps parameters
 .streamlit/config.toml
 ```
 
@@ -77,6 +85,9 @@ requirements.txt
 
 - **Experiment:** 60,000 users over 14 days, 50/50 split. True effect by segment:
   new Android +4.0 pp, new iOS +2.5, returning Android +0.6, returning iOS +0.2 (+1.7 on average).
+  The effect is added to each user's retention probability, which is then capped at 99.9%, so for the most
+  engaged users part of it is cut off. The ground truth on the dashboard is therefore the expected difference
+  the generator actually produces (`TRUE_ATE` ≈ 1.7166 pp), not the plain weighted sum of the set effects (1.7273 pp).
 - **Novelty:** daily activity where the effect = a long-run +1 pp plus a decaying boost.
 - **Regions:** 20 regions × 16 weeks; onboarding rolled out in 6 regions that already had higher retention
   (for DiD and synthetic control).

@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from scipy.integrate import quad
 from scipy.stats import norm
 
 # ---------------------------------------------------------------- true parameters
-# True effect of onboarding on Retention D7 (as a share) by segment.
+# Effect of onboarding on Retention D7 (as a share) by segment, as set in the generator:
+# it is added to each user's retention probability before clipping to [0.001, 0.999].
 TAU = {
     ("New", "Android"): 0.040,
     ("New", "iOS"): 0.025,
@@ -27,26 +29,52 @@ TAU = {
 }
 P_NEW = 0.45       # share of new users
 P_ANDROID = 0.55   # share of Android
-TRUE_ATE = sum(
-    tau
-    * (P_NEW if seg == "New" else 1 - P_NEW)
-    * (P_ANDROID if plat == "Android" else 1 - P_ANDROID)
-    for (seg, plat), tau in TAU.items()
-)
 
 N_USERS = 60_000
 N_DAYS = 14
 REGIONS = ["North", "South", "Center", "West"]
 BETA_Z = 1.3  # how strongly engagement drives retention (probit scale)
+P_CLIP = (0.001, 0.999)  # retention probabilities are clipped to this range
 
 
-def _segment_tau(new: np.ndarray, android: np.ndarray, scale: float = 1.0) -> np.ndarray:
-    tau = np.where(
+def _weight(seg: str, plat: str) -> float:
+    return (P_NEW if seg == "New" else 1 - P_NEW) * (P_ANDROID if plat == "Android" else 1 - P_ANDROID)
+
+
+def _d7_index(new, android):
+    """Probit index of Retention D7 without the latent engagement z:
+    baseline ~20% for new and ~30% for returning users."""
+    s = np.sqrt(1 + BETA_Z**2)
+    return np.where(new, norm.ppf(0.20), norm.ppf(0.30)) * s - 0.05 * android
+
+
+def expected_effect(new: bool, android: bool, tau: float) -> float:
+    """Expected difference in Retention D7 (test minus control) for a segment, exactly as the
+    generator produces it: E_z[clip(p0(z) + tau) - clip(p0(z))], z ~ N(0, 1).
+    Clipping removes a little of the effect for the most engaged users (p0 close to 1),
+    so the result is slightly smaller than tau."""
+    a = float(_d7_index(new, android))
+
+    def integrand(z: float) -> float:
+        p0 = norm.cdf(a + BETA_Z * z)
+        return (np.clip(p0 + tau, *P_CLIP) - np.clip(p0, *P_CLIP)) * norm.pdf(z)
+
+    return quad(integrand, -10, 10, points=[-3, 0, 3], limit=200, epsabs=1e-13)[0]
+
+
+# Ground truth that every method is checked against: what the generator actually delivers.
+TRUE_TAU = {(seg, plat): expected_effect(seg == "New", plat == "Android", tau) for (seg, plat), tau in TAU.items()}
+TRUE_ATE = sum(_weight(seg, plat) * t for (seg, plat), t in TRUE_TAU.items())
+# The weighted sum of the effects as set (before clipping), for reference: 1.72725 pp vs. TRUE_ATE ~1.71655 pp.
+NOMINAL_ATE = sum(_weight(seg, plat) * tau for (seg, plat), tau in TAU.items())
+
+
+def _segment_tau(new: np.ndarray, android: np.ndarray, table: dict = TAU) -> np.ndarray:
+    return np.where(
         new,
-        np.where(android, TAU[("New", "Android")], TAU[("New", "iOS")]),
-        np.where(android, TAU[("Returning", "Android")], TAU[("Returning", "iOS")]),
+        np.where(android, table[("New", "Android")], table[("New", "iOS")]),
+        np.where(android, table[("Returning", "Android")], table[("Returning", "iOS")]),
     )
-    return tau * scale
 
 
 def _users(rng: np.random.Generator, n: int) -> pd.DataFrame:
@@ -76,9 +104,8 @@ def _outcomes(rng: np.random.Generator, df: pd.DataFrame, tau_d7: np.ndarray, tr
     s = np.sqrt(1 + BETA_Z**2)
 
     # Retention D7 (primary): baseline ~20% for new and ~30% for returning users
-    alpha = np.where(new, norm.ppf(0.20), norm.ppf(0.30)) * s - 0.05 * android
-    p0 = norm.cdf(alpha + BETA_Z * z)
-    p = np.clip(p0 + tau_d7 * treat, 0.001, 0.999)
+    p0 = norm.cdf(_d7_index(new, android) + BETA_Z * z)
+    p = np.clip(p0 + tau_d7 * treat, *P_CLIP)
     ret_d7 = rng.random(n) < p
 
     # Retention D1 (secondary): effect is 1.5x larger
@@ -131,9 +158,9 @@ def experiment(seed: int = 42) -> pd.DataFrame:
     treat = (rng.random(N_USERS) < 0.5).astype(int)
     df["group"] = np.where(treat == 1, "Test", "Control")
     df["day"] = rng.integers(1, N_DAYS + 1, N_USERS)
-    tau = _segment_tau((df["segment"] == "New").to_numpy(), (df["platform"] == "Android").to_numpy())
-    df["_true_tau"] = tau
-    df = pd.concat([df, _outcomes(rng, df, tau, treat)], axis=1)
+    new, android = (df["segment"] == "New").to_numpy(), (df["platform"] == "Android").to_numpy()
+    df["_true_tau"] = _segment_tau(new, android, TRUE_TAU)  # expected effect after clipping
+    df = pd.concat([df, _outcomes(rng, df, _segment_tau(new, android), treat)], axis=1)
     return df
 
 
@@ -185,7 +212,9 @@ def region_panel(seed: int = 42) -> pd.DataFrame:
 
 def observational(seed: int = 42, n: int = 30_000) -> pd.DataFrame:
     """Onboarding is optional: engaged and new users click "Take the tutorial" more often.
-    The true effect is the same for everyone and equals TRUE_ATE."""
+    The same effect TRUE_ATE is added to everyone's retention probability; after clipping,
+    the expected effect among those who took the tutorial (the ATT that PSM estimates) is
+    about 0.015 pp lower than TRUE_ATE, because engaged users self-select and hit the cap more often."""
     rng = np.random.default_rng(seed + 3)
     df = _users(rng, n)
     z = df["_z"].to_numpy()
@@ -200,7 +229,7 @@ def observational(seed: int = 42, n: int = 30_000) -> pd.DataFrame:
 
 if __name__ == "__main__":
     e = experiment()
-    print(f"TRUE_ATE = {TRUE_ATE*100:.2f} pp")
+    print(f"TRUE_ATE = {TRUE_ATE*100:.5f} pp (nominal {NOMINAL_ATE*100:.5f} pp)")
     print(e.groupby("group")["retention_d7"].agg(["mean", "size"]))
     o = observational()
     print("obs naive:", o.groupby("treated")["retention_d7"].mean().diff().iloc[-1])
